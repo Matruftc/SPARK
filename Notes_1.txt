@@ -1,0 +1,101 @@
+Here is a structured, clean set of notes covering everything we just worked through. These are designed to be easy to read and use as a quick reference guide whenever you are building data pipelines in Databricks.
+
+---
+
+## 1. PySpark Foundations
+
+PySpark is designed to handle massive datasets by distributing the data across a cluster of multiple computers (nodes).
+
+### The Core Lifecycle
+
+1. **`SparkSession` (The Entry Point):** Your gateway to talk to Spark. In Databricks, this is pre-configured for you as the variable `spark`.
+2. **DataFrames:** Data organized into rows and named columns (like a SQL table or Excel sheet).
+3. **Execution Mode (Lazy vs. Eager):**
+* **Transformations (Lazy):** Commands that plan changes to your data but don't run them immediately (e.g., `filter()`, `select()`, `withColumn()`). Spark just takes notes on the blueprint.
+* **Actions (Eager):** Commands that force Spark to run the engine, process the data across the cluster, and return a result (e.g., `display()`, `count()`, `write`).
+
+
+
+---
+
+## 2. Delta Tables vs. Raw Files
+
+When working in Databricks Unity Catalog, it is important to understand the difference between file storage and database tables:
+
+| Feature | Raw Files (e.g., CSV in a Volume) | Delta Tables (`matru.default.table`) |
+| --- | --- | --- |
+| **What is it?** | A plain text file sitting in a folder directory. | A supercharged Parquet file paired with a transaction log (`_delta_log`). |
+| **Speed** | Slower (Spark has to parse raw text/schema every time). | Optimized and extremely fast for queries. |
+| **Features** | None. | Supports **ACID Transactions**, **Schema Enforcement**, and **Time Travel** (data versioning). |
+| **SQL Access** | Cannot be queried directly with standard SQL syntax. | Fully queryable using standard `SELECT` statements. |
+
+---
+
+## 3. PySpark Syntax Cheat Sheet
+
+### Loading Data from a Volume
+
+```python
+df = spark.read.format('csv') \
+    .option('inferSchema', True) \
+    .option('header', True) \
+    .load('/Volumes/matru/default/bigmart/BigMart Sales.csv')
+
+```
+
+### Isolating Specific Columns
+
+Use the `.select()` transformation:
+
+```python
+# Pass column names directly as strings
+specific_cols_df = df.select("Item_Identifier", "Item_Type", "Item_Outlet_Sales")
+
+```
+
+### Filtering with Multiple Conditions
+
+> ⚠️ **Strict Rules:** Always wrap every condition in parentheses `()`, and use bitwise operators (`&` for AND, `|` for OR, `~` for NOT).
+
+```python
+# Example: Filter for Item_Weight > 50 OR Item_MRP > 50
+filtered_df = df.filter((df["Item_Weight"] > 50) | (df["Item_MRP"] > 50))
+
+# Example: Using NOT (~) on a condition (Find rows where Item_Weight is NOT null)
+clean_df = df.filter(~df["Item_Weight"].isNull())
+
+```
+
+---
+
+## 4. Running Raw SQL Queries
+
+If you prefer writing native SQL statements instead of PySpark DataFrame syntax, you must register your data so the Spark SQL engine can see it.
+
+### Approach A: Creating a Temporary Session View (Fastest for testing)
+
+This registers a temporary view that only exists for the duration of your current notebook session.
+
+```python
+# 1. Register the DataFrame as a view
+df.createOrReplaceTempView("my_bigmart_view")
+
+# 2. Query it using spark.sql
+sql_df = spark.sql("SELECT Item_Type, Item_MRP FROM my_bigmart_view WHERE Item_MRP > 100")
+display(sql_df)
+
+```
+
+### Approach B: Creating a Permanent Delta Table (Best for Production)
+
+This writes the data into your physical Unity Catalog database hierarchy so you can query it anytime, even in separate notebooks.
+
+```python
+# 1. Save the DataFrame permanently to the Catalog
+df.write.format("delta").mode("overwrite").saveAsTable("matru.default.bigmart_sales_table")
+
+# 2. Query using the 3-part name: catalog.schema.table_name
+sql_df = spark.sql("SELECT Item_Type, SUM(Item_Outlet_Sales) FROM matru.default.bigmart_sales_table GROUP BY Item_Type")
+display(sql_df)
+
+```
